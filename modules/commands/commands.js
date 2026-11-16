@@ -105,7 +105,9 @@ class CommandHandlerModule extends BaseModule {
         }
     }
 
-    handle(sender, message) {
+    handle(sender, parsed) {
+        let message = parsed.message;
+        const type_chat = parsed.type_chat;
         console.log("Получено:", sender, message)
         if (!message.toLowerCase().includes("cmd ")) return false
 
@@ -141,6 +143,13 @@ class CommandHandlerModule extends BaseModule {
         }
 
         console.log("Флаги:", flags, chat_send, send_in_private_message)
+
+        if (send_in_private_message === undefined) {
+            send_in_private_message = type_chat === "Приват";
+        }
+        if (chat_send === undefined && send_in_private_message !== true) {
+            chat_send = type_chat;
+        }
 
         const parts = message.split("cmd ")[1].split(" ")
         const cmd = parts[0].toLowerCase()

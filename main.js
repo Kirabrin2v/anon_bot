@@ -1152,7 +1152,7 @@ bot.on('messagestr', (raw_message, sender, message_json) => {
 		
 
 		if (message.toLowerCase().includes("cmd ")) {
-			modules.call_module("command_handler").handle(sender, message)
+			modules.call_module("command_handler").handle(sender, parsed)
 		}
 
 	} else {
