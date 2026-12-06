@@ -723,12 +723,6 @@ class ChatCmd extends BaseCmd {
     send_feedback(sender, sent_users) {
         if (sender === bot_username) return;
         let answ;
-        const [num1, num2] = Array.from(
-            { length: 2 },
-            () => random_number(1, 999999)
-        );
-        const prefix = `[${num1}ant.fld${num2}]`
-
 
         if (sent_users.length !== 0) {
             const nicks = sent_users.map(user => user.server_nick)
@@ -748,7 +742,7 @@ class ChatCmd extends BaseCmd {
                 content: {
                     message: answ,
                     recipient: sender,
-                    prefix: prefix
+                    use_antiflood: true
                 }
             })
         }

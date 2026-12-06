@@ -30,7 +30,7 @@ const buy_TCA_price = Number(config.get("VARIABLES", "buy_TCA_price"))
 const sell_TCA_price = Number(config.get("VARIABLES", "sell_TCA_price"))
 if (!(Number.isFinite(buy_TCA_price) && Number.isFinite(sell_TCA_price)
       && buy_TCA_price > 0 && sell_TCA_price > 0 && buy_TCA_price <= sell_TCA_price)) {
-    throw new Error("exchanger: некорректные buy_TCA_price / sell_TCA_price в config.ini")
+    throw new Error("Обменник: некорректные buy_TCA_price / sell_TCA_price в config.ini")
 }
 
 class Module extends BaseModule {
@@ -96,7 +96,8 @@ class Module extends BaseModule {
                         type: "answ",
                         content: {
                             recipient: nick,
-                            message: answ
+                            message: answ,
+                            use_antiflood: true
                         }
                     })
                 } else {
@@ -123,10 +124,8 @@ class Module extends BaseModule {
                     if (success) {
                         answ = "Поздравляю с успешной покупкой!"
                     } else {
-                        answ = "Похоже, что-то пошло не так. Проверьте переведённую сумму и баланс бота с помощью команды: сmd exchanger balance"
+                        answ = `Похоже, что-то пошло не так. Проверьте переведённую сумму и баланс бота с помощью команды: сmd ${this.module_name} balance`
                     }
-                    this.bal_tca -= tca_count
-                    this.bal_survings -= survings_count 
                     if (survings_count > 0) {
                         this.actions.push({
                             type: "survings",
@@ -141,7 +140,8 @@ class Module extends BaseModule {
                             type: "answ",
                             content: {
                                 recipient: nick,
-                                message: answ
+                                message: answ,
+                                use_antiflood: true
                             }
                         })
                     }
@@ -154,6 +154,8 @@ class Module extends BaseModule {
                             }
                         })
                     }
+                    this.bal_tca -= tca_count
+                    this.bal_survings -= survings_count 
                     return {used: true}
                 }
             }
