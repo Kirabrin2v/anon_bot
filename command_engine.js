@@ -64,7 +64,10 @@ class CommandEngine {
     return result;
   }
 
-  validate_command(module_name, inputArgs, user_rank = undefined) {
+  validate_command(module_name, inputArgs, user_rank) {
+    if (!user_rank) {
+      user_rank = 0;
+    }
     const result = {
       is_ok: true,
       args: [],
