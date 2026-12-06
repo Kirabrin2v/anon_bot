@@ -216,10 +216,10 @@ const reg_vic_example = new RegExp("Решите первым пример (.*),
 const reg_vic_quest = new RegExp("(.*)")
 
 const reg_vic_question = new RegExp("^\\[Викторина\\] Для ответа используйте команду /Answ <Ответ>\n" +
-									`(?:(?:${reg_vic_prefix}${reg_vic_anagrams})|(?:${reg_vic_prefix}${reg_vic_fast})|(?:${reg_vic_prefix}${reg_vic_example})|(?:${reg_vic_prefix}${reg_vic_quest}))`)
+                  `(?:(?:${reg_vic_prefix}${reg_vic_anagrams})|(?:${reg_vic_prefix}${reg_vic_fast})|(?:${reg_vic_prefix}${reg_vic_example})|(?:${reg_vic_prefix}${reg_vic_quest}))`)
 
 const reg_vic_answ = new RegExp("^[Викторина] Для ответа используйте команду /Answ <Ответ>\n" +
-								"[Викторина] Время для ответа закончилось. Правильный ответ: (.*)")
+                "[Викторина] Время для ответа закончилось. Правильный ответ: (.*)")
 
 const reg_tryme_info = new RegExp("^\\*{61}\n" + 
 String.raw`Всего вопросов: [0-9]*\n` +
@@ -232,18 +232,106 @@ String.raw`Вопрос: (.*)\n` +
 "\\*{61}")
 
 const reg_seen = new RegExp(`^${reg_nickname} (Онлайн|Офлайн) в течение ((?:(?:[0-9]* дн\\. )?[0-9]{2}:[0-9]{2}(?::[0-9]{2})?)|(?:[0-9]{1,2} с))\\n` + 
-	`Сервер (.*)\\. Координаты: Мир [^ ,.]*, (\\-?[0-9]+), (\\-?[0-9]+), (\\-?[0-9]+)`)
+  `Сервер (.*)\\. Координаты: Мир [^ ,.]*, (\\-?[0-9]+), (\\-?[0-9]+), (\\-?[0-9]+)`)
 
 const reg_survings_send = new RegExp(`^\\$([0-9,]*\\.[0-9]*) отправлено игроку ${reg_nickname}`)
 const reg_TCA_send = new RegExp(`^Вы перевели ([0-9]*) балл(?:а||ов){1,2} TCA игроку ${reg_nickname}`)
 
-const reg_log_line = String.raw`\- ([0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}) (\+|\-)([0-9]{1,5}) TCA \(([0-9]{1,5}) TCA\) (?:(?:Передача баллов (?:от игрока|игроку) ${reg_nickname})|(?:Обмен баллов .*))`
-const reg_tca_accept = new RegExp(`^Лог последних операций с баллами TCA:\n` +
-								(reg_log_line + "\n").repeat(15).slice(0, -1)
-								)
+// ===== /tca log =====
+// Новый формат:
+//   - 06.12.2026 18:44:25 +1 TCA (300 TCA) TCA: herobrin2v -> anon_bot; #bd737e0d-b36b-494b-a812-f4c6c1288190
+// Старый формат (может идти в том же логе ниже новых строк):
+//   - 25.09.2026 11:57:42 +1 TCA (302 TCA) Передача баллов от игрока RebenokVtankE
+//   - ... Передача баллов игроку Nick
+//   - ... Обмен баллов ...
+const reg_tca_hash = String.raw`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
+
+// Группы:
+//  1 дата-время, 2 знак, 3 сумма, 4 баланс после операции,
+//  5 отправитель (новый), 6 получатель (новый), 7 хеш (новый),
+//  8 направление "от игрока|игроку" (старый), 9 ник (старый)
+const reg_log_line = String.raw`- ([0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}) ([+\-])([0-9]{1,7}) TCA \(([0-9]{1,7}) TCA\) ` +
+  String.raw`(?:` +
+    String.raw`TCA: ${reg_nickname} -> ${reg_nickname}; #(${reg_tca_hash})` +
+    String.raw`|Передача баллов (от игрока|игроку) ${reg_nickname}` +
+    String.raw`|Обмен баллов [^\n]*` +
+  String.raw`)`
+
+const reg_tca_log_line = new RegExp(`^${reg_log_line}\\s*$`)
+
+// Заголовок + сколько угодно строк (в логе может быть меньше 15 записей)
+const reg_tca_accept = new RegExp(
+  `^Лог последних операций с баллами TCA:(?:\\r?\\n${reg_log_line}[ \\t]*)+`
+)
+
+function tca_text_to_date(text) {
+  const [d, t] = text.split(" ")
+  const [dd, mm, yyyy] = d.split(".").map(Number)
+  const [h, mi, s] = t.split(":").map(Number)
+  return new Date(yyyy, mm - 1, dd, h, mi, s)
+}
+
+/**
+ * Разбирает ответ /tca log (оба формата) в массив записей (от новых к старым).
+ * Возвращает null, если текст не похож на лог TCA.
+ *
+ * Запись:
+ * {
+ *   format: "new" | "old" | "exchange",
+ *   date: Date, date_text: "06.12.2026 18:44:25",
+ *   incoming: boolean,       // "+" — баллы пришли боту
+ *   amount: number,          // всегда положительное
+ *   balance: number,         // баланс после операции
+ *   payer, payee,            // ники (для exchange — null)
+ *   hash: string | null      // только у нового формата, в нижнем регистре
+ * }
+ */
+function parse_tca_log(raw) {
+  if (typeof raw !== "string" || !reg_tca_accept.test(raw)) return null
+
+  const result = []
+  for (const line of raw.split(/\r?\n/).slice(1)) {
+    const m = line.trim().match(reg_tca_log_line)
+    if (!m) continue
+
+    const [, date_text, sign, amount, balance, new_from, new_to, hash, old_dir, old_nick] = m
+    const entry = {
+      format: null,
+      date: tca_text_to_date(date_text),
+      date_text,
+      incoming: sign === "+",
+      amount: Number(amount),
+      balance: Number(balance),
+      payer: null,
+      payee: null,
+      hash: null
+    }
+
+    if (hash) {
+      entry.format = "new"
+      entry.payer = new_from
+      entry.payee = new_to
+      entry.hash = hash.toLowerCase()
+    } else if (old_dir) {
+      entry.format = "old"
+      if (old_dir === "от игрока") {
+        entry.payer = old_nick
+        entry.payee = bot_username
+      } else {
+        entry.payer = bot_username
+        entry.payee = old_nick
+      }
+    } else {
+      entry.format = "exchange"
+    }
+
+    result.push(entry)
+  }
+  return result
+}
 
 const reg_survings_accept = new RegExp(`^${reg_nickname} отправил Вам \\$([0-9,]*\\.[0-9]*)\n` +
-										"Причина: (.*)")
+                    "Причина: (.*)")
 
 const reg_warn = new RegExp(`^${reg_nickname} был предупреждён блюстителем ${reg_nickname}\\.\nПричина: (.*)`)
 const reg_ban = new RegExp(`^${reg_nickname} был забанен на (.*) блюстителем ${reg_nickname}\\.\nПричина: (.*)`)
@@ -257,15 +345,15 @@ const reg_limbo = new RegExp(
 )
 
 module.exports = {
-	reg_bal_survings,
-	reg_bal_TCA,
+  reg_bal_survings,
+  reg_bal_TCA,
   reg_bal_log,
 
-	reg_nickname,
+  reg_nickname,
   reg_full_nickname,
-	reg_message,
-	reg_me_send,
-	reg_i_send,
+  reg_message,
+  reg_me_send,
+  reg_i_send,
 
   reg_dis_entity_name_error,
   reg_dis_success,
@@ -289,31 +377,34 @@ module.exports = {
   reg_friend_requests_fail,
   reg_friend_requests_success,
 
-	reg_near,
+  reg_near,
 
-	reg_encrypted_ip,
-	reg_lookup,
+  reg_encrypted_ip,
+  reg_lookup,
 
-	reg_vic_anagrams,
-	reg_vic_fast,
-	reg_vic_example,
-	reg_vic_quest,
-	reg_vic_question,
-	reg_vic_answ,
-	reg_tryme_info,
-	
-	reg_seen,
+  reg_vic_anagrams,
+  reg_vic_fast,
+  reg_vic_example,
+  reg_vic_quest,
+  reg_vic_question,
+  reg_vic_answ,
+  reg_tryme_info,
+  
+  reg_seen,
 
-	reg_survings_send,
-	reg_TCA_send,
-	reg_log_line,
-	reg_tca_accept,
-	reg_survings_accept,
+  reg_survings_send,
+  reg_TCA_send,
+  reg_log_line,
+  reg_tca_log_line,
+  reg_tca_hash,
+  reg_tca_accept,
+  parse_tca_log,
+  reg_survings_accept,
 
-	reg_warn,
-	reg_ban,
-	reg_mute,
-	reg_kick,
+  reg_warn,
+  reg_ban,
+  reg_mute,
+  reg_kick,
 
   reg_spawnmob_help,
   reg_spawnmob_region_error,
@@ -322,7 +413,7 @@ module.exports = {
 
   reg_limbo,
 
-	chatSchema,
+  chatSchema,
 
   Color
 }

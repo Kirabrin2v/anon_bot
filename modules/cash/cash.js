@@ -18,14 +18,33 @@ const interval_check_surv = Number(global_config.get("VARIABLES", "interval_chec
 
 let COLORS = {}
 
+// ===== Миграция: колонка hash для операций TCA нового формата =====
+// Уникальный индекс не даёт записать один и тот же перевод дважды.
+// NULL-значения в UNIQUE-индексе SQLite считаются разными, поэтому старые записи без хеша не мешают.
+if (!db.prepare("PRAGMA table_info(logs)").all().some(col => col.name === "hash")) {
+	db.exec("ALTER TABLE logs ADD COLUMN hash TEXT")
+}
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS logs_hash_unique ON logs(hash)")
+
+const stmt_insert_log = db.prepare(`INSERT OR IGNORE INTO logs (
+	date_time, payer, payee, amount, currency, reason, hash)
+	VALUES (@date_time, @payer, @payee, @amount, @currency, @reason, @hash)`)
+
+const stmt_last_payers = db.prepare(
+	`SELECT * FROM logs WHERE payee = ? AND currency = ? ORDER BY id DESC LIMIT ?`
+)
+
+function same_nick(a, b) {
+	return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase()
+}
+
 
 class CashModule extends BaseModule {
 	constructor () {
         super(MODULE_NAME, undefined, undefined, INTERVAL_CHECK_ACTIONS)
 
         this.time_last_check_surv = 0;
-        this.last_payers_TCA = db.prepare(`SELECT * FROM logs WHERE payee == '${bot_username}' AND currency == 'TCA' ORDER BY id DESC LIMIT 20`).all();
-        this.last_payers_survings = db.prepare(`SELECT * FROM logs WHERE payee == '${bot_username}' AND currency == 'survings' ORDER BY id DESC LIMIT 15`).all();
+        this.last_payers_survings = stmt_last_payers.all(bot_username, "survings", 15);
 
         this.bal_survings;
 
@@ -93,23 +112,22 @@ class CashModule extends BaseModule {
     	COLORS = this.ModuleManager.call_module("text").COLORS
     }
 
-    add_pay_to_bd(payer, payee, amount, currency, date_time, reason) {
-		const insertMessage = db.prepare(`INSERT INTO logs (
-		date_time, payer, payee, amount, currency, reason)
-		VALUES (@date_time, @payer, @payee, @amount, @currency, @reason)`);
-		insertMessage.run({
-		  date_time: date_time,
-		  payer: payer,
-		  payee: payee,
-		  amount: amount,
-		  currency: currency,
-		  reason: reason
-		  });
-		if (currency === "TCA") {
-			this.last_payers_TCA = db.prepare(`SELECT * FROM logs WHERE payee == '${bot_username}' AND currency == 'TCA' ORDER BY id DESC LIMIT 20`).all();
-		} else if (currency = "survings") {
-			this.last_payers_survings = db.prepare(`SELECT * FROM logs WHERE payee == '${bot_username}' AND currency == 'survings' ORDER BY id DESC LIMIT 15`).all();
+	// Возвращает true, если запись действительно добавлена
+	// (false — запись с таким hash уже есть в БД)
+    add_pay_to_bd(payer, payee, amount, currency, date_time, reason = null, hash = null) {
+		const info = stmt_insert_log.run({
+			date_time: date_time,
+			payer: payer,
+			payee: payee,
+			amount: amount,
+			currency: currency,
+			reason: reason ?? null,
+			hash: hash
+		});
+		if (currency === "survings") {
+			this.last_payers_survings = stmt_last_payers.all(bot_username, "survings", 15);
 		}
+		return info.changes === 1
 	}
 
 	confirm_send_money(date, nick, currency, amount) {
@@ -122,8 +140,6 @@ class CashModule extends BaseModule {
 				break;
 			}
 		}
-
-
 	}
 
 	survings_accept(nick, amount, reason) {
@@ -131,14 +147,14 @@ class CashModule extends BaseModule {
 			if (reason === "Не указана") {
 				reason = undefined;
 			}
-			
+
 			this.wait_confirm_surv.push({
 				payer: nick,
 				amount: amount,
 				reason: reason,
 				date_time: new Date()
 			})
-			
+
 		} catch (error) {
 			this.actions.push({
 				type: "error",
@@ -186,7 +202,7 @@ class CashModule extends BaseModule {
 		try {
 			if (this.wait_confirm_surv.length === 0) {
 				return {"is_ok": false, "message_error": "Переводов, ожидающих подтверждения, нет"}
-				
+
 			}
 			const confirmed_survings = []
 			let sum_transactions = 0;
@@ -236,31 +252,8 @@ class CashModule extends BaseModule {
 				}
 			})
 			return {"is_ok": false, "message_error": "Возникла ошибка"}
-		} 
-		
-	}
-
-	check_repeat_TCA(payer, amount, date) {
-		let flag_find = false;
-		for (let i = 0; i < this.last_payers_TCA.length; i++) {
-			const info = this.last_payers_TCA[i]
-			if (info.payer === payer && info.date_time === this.ModuleManager.call_module("text").date_to_text(date) && info.amount === amount) {
-				flag_find = true;
-				break;
-			} 
 		}
-		if (!flag_find) {
-			if (this.last_payers_TCA.length > 15) {
-				return {"is_ok": true}
-			} else {
-				this.add_pay_to_bd(payer, bot_username, amount, "TCA", this.ModuleManager.call_module("text").date_to_text(date))
-				console.log("Недостаточно переводов")
-				return {"is_ok": false, "message_error": "В базе данных недостаточно данных о переводах"}
-			}
 
-		} else {
-			return {"is_ok": false, "message_error": "Перевод уже был обработан"}
-		}
 	}
 
 	check_repeat_survings(payer, amount, reason, date) {
@@ -269,11 +262,10 @@ class CashModule extends BaseModule {
 		for (let i = 0; i < this.last_payers_survings.length; i++) {
 			info = this.last_payers_survings[i]
 			const db_date_time = this.ModuleManager.call_module("text").text_to_date(info.date_time, "YYYY-MM-DD HH:mm:ss")
-			// console.log(db_date_time, date)
 			if (info.payer === payer && Math.abs(db_date_time - date) <= 3000 && info.amount === amount && info.reason == reason) {
 				flag_find = true;
 				break;
-			} 
+			}
 		}
 		if (!flag_find) {
 			if (this.last_payers_survings.length > 10) {
@@ -289,22 +281,51 @@ class CashModule extends BaseModule {
 		}
 	}
 
+	/**
+	 * logs_TCA — результат parse_tca_log() из regex.js (от новых записей к старым).
+	 *
+	 * Уникальность перевода определяется только по хешу:
+	 *  - записи нового формата (с хешем) пишутся в БД через INSERT OR IGNORE;
+	 *    если строка вставилась — перевод новый, если нет — уже обработан;
+	 *  - записи старого формата (без хеша) и обмены пропускаются: это история,
+	 *    обработанная ещё старой логикой, надёжно сопоставить их нечем.
+	 */
 	tca_accept(logs_TCA) {
 		try {
+			if (!Array.isArray(logs_TCA)) {
+				return {"is_ok": false, "message_error": "Некорректный лог TCA"}
+			}
+
+			const text = this.ModuleManager.call_module("text")
 			const confirmed_TCA = []
 
-			logs_TCA.forEach(pay_TCA => {
-				const payer = pay_TCA.payer;
-				if (payer === bot_username) {return {"is_ok": false, "message_error": "Перевод от бота"}}
-				const amount = pay_TCA.amount;
-				const date = pay_TCA.date;
+			// Лог идёт от новых к старым — обрабатываем в хронологическом порядке
+			for (const pay of [...logs_TCA].reverse()) {
+				if (pay.format !== "new" || !pay.hash) continue
+				if (!pay.incoming) continue
+				if (!same_nick(pay.payee, bot_username)) continue
+				if (same_nick(pay.payer, bot_username)) continue
 
-				if (this.check_repeat_TCA(payer, amount, date)["is_ok"]) {
-					confirmed_TCA.push({"type": "new_TCA", "content": {"payer": payer, "amount": amount}})
-					this.add_pay_to_bd(payer, bot_username, amount, "TCA", this.ModuleManager.call_module("text").date_to_text(date))
+				const is_new = this.add_pay_to_bd(
+					pay.payer,
+					bot_username,
+					pay.amount,
+					"TCA",
+					text.date_to_text(pay.date),
+					null,
+					pay.hash
+				)
+
+				if (is_new) {
+					confirmed_TCA.push({
+						"type": "new_TCA",
+						"content": {"payer": pay.payer, "amount": pay.amount, "hash": pay.hash}
+					})
 				}
-			})
+			}
+
 			this.actions = this.actions.concat(confirmed_TCA)
+			return {"is_ok": true, "count": confirmed_TCA.length}
 
 		} catch (error) {
 			this.actions.push({
@@ -316,8 +337,10 @@ class CashModule extends BaseModule {
 					args: [logs_TCA]
 				}
 			})
+			return {"is_ok": false, "message_error": "Возникла ошибка"}
 		}
 	}
+
 	add_wait_send_money(nick, amount, currency, reason) {
 		this.wait_confirm_send_money[currency].push({
 			nick: nick,
@@ -346,7 +369,7 @@ class CashModule extends BaseModule {
 			}
 		} catch (error) {
 			this.actions.push({
-				type: "error", 
+				type: "error",
 				content: {
 					date_time: new Date(),
 					module_name: this.module_name,

@@ -75,6 +75,8 @@ const bus = require("./event_bus.js");
 
 const { init, get_bot } = require('./init')
 
+const { parse_tca_log } = require('./regex.js')
+
 // Константы
 const MC_TZ_OFFSET_MINUTES = Number(config.get("TESLA", "MC_TZ_OFFSET_MINUTES"))
 const bot_username = config.get("VARIABLES", "active_nick");
@@ -532,34 +534,22 @@ function processing_server_message(sender, message, message_json) {
 	}  else if (tca_accept) {
 		now_cmd = "tca log"
 		count_args = 2
-		const tca_logs = []
-		for (let i=0; i < 15; i++) {
-			const date_time = tca_accept[i*5 + 1]
-			const [day, month, year] = date_time.split(" ")[0].split(".")
-			const [hours, minutes, seconds] = date_time.split(" ")[1].split(":")
-			const date = new Date()
-			date.setYear(year)
-			date.setMonth(month)
-			date.setDate(day)
-			date.setHours(hours)
-			date.setMinutes(minutes)
-			date.setSeconds(seconds)
-			
-			const action = tca_accept[i*5 + 2]
-			const amount = Number(tca_accept[i*5 + 3])
-			const _balance_TCA = Number(tca_accept[i*5 + 4])
-			const nickname = tca_accept[i*5 + 5]
-			let payer, payee;
-			if (action === "+") {
-				payer = nickname;
-				payee = bot_username;
 
-			} else {
-				payer = bot_username;
-				payee = nickname;
-			}
-			tca_logs.push({payer: payer, payee: payee, amount: amount, date: date})
-		}
+		const parsed = parse_tca_log(tca_accept[0]) ?? []
+
+		const tca_logs = parsed.map(entry => ({
+			payer: entry.payer,
+			payee: entry.payee,
+			amount: entry.amount,
+			date: entry.date,
+
+			// новые поля
+			hash: entry.hash,             // строка в нижнем регистре или null (старый формат / обмен)
+			format: entry.format,         // "new" | "old" | "exchange"
+			incoming: entry.incoming,     // true, если "+"
+			balance: entry.balance,       // баланс TCA после операции
+			date_text: entry.date_text    // "06.12.2026 18:44:25", как в логе
+		}))
 		bus.emit(
 			"tca_accept_raw",
 			{
@@ -848,7 +838,9 @@ function wait_data_processing(type, content) {
 
 function payment_processing(nick, cash, currency, reason) {
 	console.log(`Перевод ${cash} ${currency} от ${nick} с причиной ${reason}`)
-	if (modules.call_module("casino").payment_processing(nick, cash, currency, reason)["used"]) {
+	if (modules.call_module("exchanger").payment_processing(nick, cash, currency, reason)["used"]) {
+
+	} else if (modules.call_module("casino").payment_processing(nick, cash, currency, reason)["used"]) {
 
 	} else if (modules.call_module("bank").payment_processing(nick, cash, currency, reason)["used"]) {
 		
