@@ -156,7 +156,7 @@ class CommandHandlerModule extends BaseModule {
         const args = this.parseArgs(parts.slice(1).join(" "))
         const cmd_parameters = { cmd, rank_sender, seniors}
 
-        if (!cmd || (rank_sender === 0 && cmd !== "bank" && cmd !== "exchanger")) return false
+        if (!cmd || (rank_sender === 0 && cmd !== "bank" && cmd !== "exchanger" && cmd !== "snowballs")) return false
 
         console.log(`cmd ${cmd} args ${args}`)
 

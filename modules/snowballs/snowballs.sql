@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS "snowball_hits" (
 	"x"	REAL,
 	"y"	REAL,
 	"z"	REAL,
+	"reward"	INTEGER NOT NULL DEFAULT 0,
 	"date_time"	INTEGER NOT NULL,
 	PRIMARY KEY("ID" AUTOINCREMENT)
 );

@@ -987,7 +987,7 @@ function send_answs() {
 			if (use_antiflood) {
 				const [num1, num2] = Array.from(
 		            { length: 2 },
-		            () => random_number(1, 999999)
+		            () => random_number(1, 9999999)
 		        );
 		        const antiflood_part = `[${num1}ant.fld${num2}]`
 				message = `${antiflood_part} ${message}`
