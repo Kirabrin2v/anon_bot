@@ -2,6 +2,13 @@ const ConfigParser = require("configparser");
 const TelegramBot = require("node-telegram-bot-api");
 const path = require("path")
 const sqlite = require("better-sqlite3");
+const fs = require("fs/promises");
+const os = require("os");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const execFileAsync = promisify(execFile);
+
+const MAX_GIF_SOURCE_BYTES = 5 * 1024 * 1024; // больше не конвертируем
 
 const { ModuleManager, CommandManager } = require(path.join(__dirname, "module_manager.js"))
 const { BaseModule } = require(path.join(__dirname, "..", "base.js"))
@@ -39,6 +46,8 @@ class TelegramModule extends BaseModule {
 			this.start()
 		});
 
+		this._ffmpeg_queue = Promise.resolve()
+
 		this.config = config
 		this.developer_tg_username = config.get("VARIABLES", "developer_tg_username")
 		this.base_server_commands = JSON.parse(config.get("VARIABLES", "base_server_cmds"))
@@ -73,6 +82,55 @@ class TelegramModule extends BaseModule {
 		    autoStart: true
 		  }
 		});
+	}
+
+	async download_tg_file(file_id) {
+		const file_url = await this.tg.getFileLink(file_id);
+		const response = await fetch(file_url);
+		if (!response.ok) throw new Error(`Не удалось скачать файл из TG: ${response.status}`);
+		return Buffer.from(await response.arrayBuffer());
+	}
+
+	mp4_to_gif(buffer) {
+		const job = async () => {
+			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tg_gif_"));
+			const input = path.join(dir, "in.mp4");
+			const output = path.join(dir, "out.gif");
+			try {
+				await fs.writeFile(input, buffer);
+				await execFileAsync("ffmpeg", [
+					"-y", "-i", input,
+					"-t", "10",
+					"-vf", "fps=12,scale='min(360,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
+					"-loop", "0",
+					output
+				], { timeout: 20000 });
+				return await fs.readFile(output);
+			} finally {
+				await fs.rm(dir, { recursive: true, force: true });
+			}
+		};
+		// строго по одному, даже если предыдущий упал
+		const result = this._ffmpeg_queue.then(job, job);
+		this._ffmpeg_queue = result.catch(() => {});
+		return result;
+	}
+
+	// prepare() возвращает Buffer или null (null = тип не поддерживается, игнорируем)
+	async process_media_message(msg, prepare) {
+		try {
+			const buffer = await prepare();
+			if (!buffer) return;
+
+			const full_name = msg.chat.first_name + " " + msg.chat.last_name
+			const url = await this.uploadImageToImgBB(buffer);
+
+			this.log_tg_messages("accept", msg.chat.id, url, full_name, msg.chat.username, msg, msg.message_id)
+			this.tg_message_processing(msg.chat.id, url, msg)
+			console.log("Медиа:", url);
+		} catch (err) {
+			console.error(err);
+		}
 	}
 
 	async uploadImageToImgBB(buffer) {
@@ -136,27 +194,23 @@ class TelegramModule extends BaseModule {
 			this.tg_message_processing(msg.chat.id, msg.text, msg)
 			
 		})
-		this.tg.on("photo", async msg => {
-			try {
-				const full_name = msg.chat.first_name + " " + msg.chat.last_name
+		this.tg.on("photo", msg => this.process_media_message(msg, () => {
+			const photo = msg.photo[msg.photo.length - 1];
+			return this.download_tg_file(photo.file_id);
+		}));
 
-				const photo = msg.photo[msg.photo.length - 1];
+		this.tg.on("sticker", msg => this.process_media_message(msg, async () => {
+			const s = msg.sticker;
+			if (s.is_animated || s.is_video) return null; // .tgs / .webm не поддерживаются
+			return this.download_tg_file(s.file_id);
+		}));
 
-				const fileUrl = await this.tg.getFileLink(photo.file_id);
-
-				const response = await fetch(fileUrl);
-				const buffer = Buffer.from(await response.arrayBuffer());
-
-				const url = await this.uploadImageToImgBB(buffer);
-
-				this.log_tg_messages("accept", msg.chat.id, url, full_name, msg.chat.username, msg, msg.message_id)
-				this.tg_message_processing(msg.chat.id, url, msg)
-				console.log("Изображение:", url);
-
-			} catch (err) {
-				console.error(err);
-			}
-		});
+		this.tg.on("animation", msg => this.process_media_message(msg, async () => {
+			const a = msg.animation;
+			if (a.file_size && a.file_size > MAX_GIF_SOURCE_BYTES) return null;
+			const buffer = await this.download_tg_file(a.file_id);
+			return a.mime_type === "image/gif" ? buffer : await this.mp4_to_gif(buffer);
+		}));
 	}
 
 	generateAccessLvls(player_settings) {

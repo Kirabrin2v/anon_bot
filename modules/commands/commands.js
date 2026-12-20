@@ -183,7 +183,6 @@ class CommandHandlerModule extends BaseModule {
         } else if (CommandManager.modules_structure[cmd]) {
           const module_object = modules.call_module(cmd, sender)
           const valid_command = CommandManager.validate_command(module_object.module_name, args)
-          console.log("КОманда валидна:", module_object.module_name, valid_command)
           if (!valid_command.is_ok) {
             this.actions.push({
               type: "answ",
@@ -194,7 +193,6 @@ class CommandHandlerModule extends BaseModule {
             })
             return true
           }
-          console.log("Попытка получения доступа", [module_object.module_name, module_object.cmd_access, rank_sender])
           const has_access =
             module_object.cmd_access
               ? this.check_access(cmd, args, rank_sender, module_object.cmd_access)
