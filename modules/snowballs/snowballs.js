@@ -420,7 +420,8 @@ class SnowballsModule extends BaseModule {
         this.actions.push({
             type: "answ",
             content: {
-                message: this.promo_message
+                message: this.promo_message,
+                type_chat: "ГЛ"
             }
         })
         this.save_state()
