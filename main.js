@@ -1241,7 +1241,7 @@ bus.on("new_actions", (event) => {
 	actions_processing(event.actions, event.module_name, event.update_action)
 })
 
-bot.on("update_bal_survings", (obj) => {
+bus.on("update_bal_survings", (obj) => {
 	bot_bal_survings = obj.amount
 })
 
