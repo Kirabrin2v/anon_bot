@@ -91,7 +91,39 @@ class CommandHandlerModule extends BaseModule {
         return false
     }
 
-    handle(sender, parsed) {
+    async collect_answers(cmd, args, sender, rank_sender, cmd_parameters) {
+        const answ = message => [{
+            type: "answ",
+            content: { recipient: sender, message }
+        }]
+
+        const module_object = this.ModuleManager.call_module(cmd, sender)
+
+        const valid_command = this.CommandManager.validate_command(module_object.module_name, args)
+        if (!valid_command.is_ok) {
+            return answ(valid_command.message_error)
+        }
+
+        const has_access = module_object.cmd_access
+            ? this.check_access(cmd, args, rank_sender, module_object.cmd_access)
+            : rank_sender >= 0
+        if (!has_access) {
+            return rank_sender > 0 ? answ("У Вас недостаточно прав") : []
+        }
+
+        const cooldown_info = this.ModuleManager.call_module("cooldown").check_cooldown(sender, cmd, args)
+        if (cooldown_info && !seniors.includes(sender) && !cooldown_info.is_ok) {
+            return [cooldown_info]
+        }
+
+        const resolved = await module_object.cmd_processing(
+            sender, valid_command.args, cmd_parameters, valid_command.unused_args
+        )
+        // undefined -> [], объект -> [объект], массив -> массив
+        return [resolved ?? []].flat()
+    }
+
+    async handle(sender, parsed) {
         let message = parsed.message;
         const type_chat = parsed.type_chat;
         if (!message.toLowerCase().includes("cmd ")) return false
@@ -114,17 +146,15 @@ class CommandHandlerModule extends BaseModule {
 
         const flags_match = message.split("cmd ")[0].matchAll(/-([^ -]*)(?: |$)/g)
         for (let flag of flags_match) {
-          flag = flag[1].toLowerCase()
-          if      (flag === "cc") { chat_send = "/cc " }
-          else if (flag === "pc") { chat_send = "/pc " }
-          else if (flag === "p")  { send_in_private_message = true }
-          else if (flag === "l")  { chat_send = "" }
-          else if (flag === "g" && (seniors.includes(sender) || rank_sender >= 6)) {
-            chat_send = "!"
-          } else {
-            flags.push(flag)
-          }
-          if (count_flags === 5) break
+            flag = flag[1].toLowerCase()
+            if      (flag === "cc") { chat_send = "/cc " }
+            else if (flag === "pc") { chat_send = "/pc " }
+            else if (flag === "p")  { send_in_private_message = true }
+            else if (flag === "l")  { chat_send = "" }
+            else if (flag === "g" && (seniors.includes(sender) || rank_sender >= 6)) { chat_send = "!" }
+            else if (flag === "tg") { chat_send = "tg" }
+            else { flags.push(flag) }
+            if (count_flags === 5) break
         }
 
         console.log("Флаги:", flags, chat_send, send_in_private_message)
@@ -155,55 +185,22 @@ class CommandHandlerModule extends BaseModule {
         const modules = this.ModuleManager
 
         if (CommandManager.modules_structure[cmd]) {
-          const module_object = modules.call_module(cmd, sender)
-          const valid_command = CommandManager.validate_command(module_object.module_name, args)
-          if (!valid_command.is_ok) {
-            this.actions.push({
-              type: "answ",
-              content: {
-                recipient: sender,
-                message: valid_command.message_error
-              }
-            })
-            return true
-          }
-          const has_access =
-            module_object.cmd_access
-              ? this.check_access(cmd, args, rank_sender, module_object.cmd_access)
-              : rank_sender >= 0
+            let answers = []
+            try {
+                answers = await this.collect_answers(cmd, args, sender, rank_sender, cmd_parameters)
+            } catch (err) {
+                console.error(err)
+            }
 
-          if (!has_access) {
-            if (rank_sender > 0) {
-                this.actions.push({
-                  type: "answ",
-                  content: {
-                    recipient: sender,
-                    message: "У Вас недостаточно прав"
-                  }
+            if (answers.length > 0) {
+                bus.emit("new_actions", {
+                    actions: answers,
+                    module_name: this.module_name,
+                    update_action
                 })
             }
-            return true
-          }
 
-          const cooldown_info = modules.call_module("cooldown").check_cooldown(sender, cmd, args)
-          if (cooldown_info && !seniors.includes(sender) && !cooldown_info.is_ok) {
-            this.actions.push(cooldown_info)
             return true
-          }
-          Promise.resolve(
-            module_object.cmd_processing(sender, valid_command.args, cmd_parameters, valid_command.unused_args)
-          )
-            .then(resolved => {
-                bus.emit(
-                    "new_actions",
-                    {
-                        actions: resolved,
-                        module_name: undefined,
-                        update_action
-                    }
-                )
-            }).catch(console.error)
-
         } else if (this.check_allow_cmd(cmd, args) && masters.includes(sender)) {
           bot.chat(`${cmd} ${args.join(" ")}`)
 

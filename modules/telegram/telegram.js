@@ -74,7 +74,6 @@ class TelegramModule extends BaseModule {
 					this.access_lvls[cmd_name].at(-1).push(tg_chat_id) // У seniors высший уровень доступа ко всем командам
 				})
 		})
-		console.log("Ацес левелс", this.access_lvls)
 
 		this.tg = new TelegramBot(config.get("VARIABLES", "tg_key"), {
 		  polling: {
@@ -127,7 +126,6 @@ class TelegramModule extends BaseModule {
 
 			this.log_tg_messages("accept", msg.chat.id, url, full_name, msg.chat.username, msg, msg.message_id)
 			this.tg_message_processing(msg.chat.id, url, msg)
-			console.log("Медиа:", url);
 		} catch (err) {
 			console.error(err);
 		}
@@ -270,6 +268,15 @@ class TelegramModule extends BaseModule {
 	  text = text.replace(/([[\]()~`>#+\-=|{}.!])/g, '\\$1');
 
 	  return text;
+	}
+	resolve_server_nick(server_nick) {
+		const matched_map = Object.entries(this.player_settings)
+			.filter(
+				([tg_id, settings]) => settings.server_nick === server_nick
+			)[0]
+		if (matched_map) {
+			return matched_map[0]
+		}
 	}
 
 	async send_message_tg(
@@ -558,8 +565,8 @@ class TelegramModule extends BaseModule {
 				}
 			} else if (message.toLowerCase().includes("cmd")) {
 				const args = message.split(" ").slice(1)
-				if (this.player_settings[tg_id].is_senior && args.length > 0) {
-					if (args[0] === "js" && args[1]) {
+				if (this.player_settings[tg_id].is_senior && args.length > 0 && args[0] === "js") {
+					if (args[1]) {
 				 		this.actions.push({
 				 			type: "js",
 				 			module_name: this.module_name,
@@ -571,8 +578,7 @@ class TelegramModule extends BaseModule {
 					}
 				} else if (this.player_settings[tg_id]) {
 					const server_nick = this.player_settings[tg_id]["server_nick"]
-					this.ModuleManager.call_module("command_handler").handle(server_nick, message)
-
+					this.ModuleManager.call_module("command_handler").handle(server_nick, { message, type_chat: "tg" })
 				}
 			} else if (this.player_settings[tg_id]) {
 				bus.emit(

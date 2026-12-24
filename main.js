@@ -903,7 +903,7 @@ function send_cmds() {
 }
 
 
-function send_answs() {
+async function send_answs() {
 	const bot_location = modules.call_module("move").get_bot_location()
 	if (!bot_location) {return;}
 	if (answs.length > 0) {
@@ -997,7 +997,15 @@ function send_answs() {
 			}
 
 			console.log(`${recipient}'у: ${message}`, send_in_private_message, chat_send)
-			if (send_in_private_message) {
+			if (chat_send === "tg") {
+				const tg_id = modules.call_module("telegram").resolve_server_nick(sender)
+				if (tg_id !== undefined) {
+					await modules.call_module("telegram").send_message_tg(
+						tg_id,
+						message
+					)
+				}
+			} else if (send_in_private_message) {
 				message = Color.reset(message)
 				if (bot_bal_survings >= 0.01 && bot.players[sender] && bot.players[sender].entity !== undefined) {
 					send_pay(recipient, 0.01, message)
