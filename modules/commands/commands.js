@@ -91,24 +91,9 @@ class CommandHandlerModule extends BaseModule {
         return false
     }
 
-    generate_help_message(num_page) {
-        const modules = this.ModuleManager
-        const CommandManager = this.CommandManager
-        const help_list = Object.entries(modules.modules)
-            .filter((elem) => CommandManager.modules_structure[elem[0]] && elem[1].cmd_processing)
-            .map((elem) => [elem[0], elem[1].help])
-        const info = this.ModuleManager.call_module("text").stats_split_into_pages(help_list, 3, num_page, "Информация о командах: ")
-        if (info) {
-            return info["answ"]
-        } else {
-            return "Ошибка"
-        }
-    }
-
     handle(sender, parsed) {
         let message = parsed.message;
         const type_chat = parsed.type_chat;
-        console.log("Получено:", sender, message)
         if (!message.toLowerCase().includes("cmd ")) return false
 
         message = message.replace(/[c|C][m|M][d|D]/, "cmd")
@@ -147,6 +132,7 @@ class CommandHandlerModule extends BaseModule {
         if (send_in_private_message === undefined) {
             send_in_private_message = type_chat === "Приват";
         }
+
         if (chat_send === undefined && send_in_private_message !== true) {
             chat_send = type_chat;
         }
@@ -168,19 +154,7 @@ class CommandHandlerModule extends BaseModule {
         const CommandManager = this.CommandManager
         const modules = this.ModuleManager
 
-        if (cmd === "help") {
-          const answ = args[0] === "help"
-            ? "Возможные аргументы: [номер страницы]"
-            : this.generate_help_message(Number(args[0]) || 1)
-          this.actions.push({
-            type: "answ",
-            content: {
-                recipient: sender,
-                message: answ
-            }
-          })
-
-        } else if (CommandManager.modules_structure[cmd]) {
+        if (CommandManager.modules_structure[cmd]) {
           const module_object = modules.call_module(cmd, sender)
           const valid_command = CommandManager.validate_command(module_object.module_name, args)
           if (!valid_command.is_ok) {
